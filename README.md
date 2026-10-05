@@ -1,50 +1,53 @@
-# Rapport du pipeline de données commerciales
+# Pipeline de données : Ventes (CSV → PySpark → MongoDB)
 
-## Objet du document
+Projet de Big Data : construction d'un pipeline complet qui **extrait** des données de ventes depuis un fichier CSV, les **nettoie et les agrège** avec PySpark, puis les **stocke** dans MongoDB. Tout s'exécute dans **Docker**.
 
-Ce document présente le projet et son résultat d'exécution en termes simples. Il peut être transmis à un médecin ou à tout lecteur non spécialiste de l'informatique.
+---
 
-**Important :** ce projet analyse uniquement un jeu de données de ventes commerciales. Il ne contient pas de dossiers médicaux, de diagnostics, de traitements ou de données de patients. Les résultats ci-dessous décrivent donc une activité commerciale et ne constituent pas une analyse médicale.
+## Table des matières
 
-## Résumé exécutif
+1. [Objectif](#1-objectif)
+2. [Dataset](#2-dataset)
+3. [Architecture du pipeline](#3-architecture-du-pipeline)
+4. [Structure du projet](#4-structure-du-projet)
+5. [Configuration Docker](#5-configuration-docker)
+6. [Lancer le projet pas à pas](#6-lancer-le-projet-pas-à-pas)
+7. [Traitements effectués (nettoyage et agrégation)](#7-traitements-effectués-nettoyage-et-agrégation)
+8. [Résultats](#8-résultats)
+9. [Stockage dans MongoDB](#9-stockage-dans-mongodb)
+10. [Logs produits](#10-logs-produits)
+11. [Dépannage](#11-dépannage)
+12. [Limites et pistes d'amélioration](#12-limites-et-pistes-damélioration)
 
-Le pipeline lit un fichier CSV de ventes, contrôle les données nécessaires, calcule des indicateurs par type de produit, puis enregistre le résultat dans MongoDB.
+---
 
-Résultat de la dernière exécution :
+## 1. Objectif
 
-- **10 000 lignes** conservées après le nettoyage ;
-- **12 types de produits** analysés ;
-- **12 documents** enregistrés dans MongoDB ;
-- exécution terminée avec succès ;
-- les résultats sont disponibles dans le dossier `logs/`.
+Mettre en place un pipeline de données de bout en bout :
 
-## Schéma général
+| Étape | Outil |
+|---|---|
+| Source de données | Fichier CSV |
+| Extraction | PySpark (lecture du CSV) |
+| Nettoyage et agrégation | PySpark |
+| Stockage | MongoDB |
+| Exécution | Docker et Docker Compose |
 
-```text
-dataset/dataset.csv
-	|
-	v
-PySpark : sélection et nettoyage des données
-	|
-	v
-Agrégation par type de produit
-	|
-	v
-MongoDB : sales_db.processed_sales
-```
+---
 
-## Description du dataset
+## 2. Dataset
 
-Le fichier analysé est `dataset/dataset.csv`. Chaque ligne représente une commande commerciale.
-
-### Colonnes présentes
+- **Fichier** : `dataset/dataset.csv`
+- **Format** : CSV avec en-tête, 14 colonnes
+- **Source** : _[À compléter : nom du dataset et lien (Kaggle ou autre)]_
+- **Contenu** : commandes commerciales (une ligne = une commande), avec la région, le pays, le type de produit, le canal de vente, les quantités, les prix, les coûts et les bénéfices.
 
 | Colonne | Signification |
 |---|---|
 | `Region` | Région géographique |
 | `Country` | Pays |
 | `Item Type` | Type de produit |
-| `Sales Channel` | Canal de vente, en ligne ou hors ligne |
+| `Sales Channel` | Canal de vente (en ligne / hors ligne) |
 | `Order Priority` | Priorité de la commande |
 | `Order Date` | Date de commande |
 | `Order ID` | Identifiant de la commande |
@@ -56,25 +59,157 @@ Le fichier analysé est `dataset/dataset.csv`. Chaque ligne représente une comm
 | `Total Cost` | Coût total |
 | `Total Profit` | Bénéfice total |
 
-Le pipeline utilise seulement trois colonnes pour son analyse : `Item Type`, `Unit Price` et `Units Sold`. Les autres colonnes restent présentes dans le fichier source, mais ne sont pas utilisées pour l'agrégation actuelle.
+Le pipeline utilise 3 colonnes pour l'analyse : `Item Type`, `Unit Price` et `Units Sold`.
 
-## Méthode de traitement
+---
 
-Le script principal est `app/main.py`.
+## 3. Architecture du pipeline
 
-1. Le fichier CSV est chargé avec PySpark et son schéma est déduit automatiquement.
-2. Les colonnes `Item Type`, `Unit Price` et `Units Sold` sont conservées.
-3. Les lignes dont le prix unitaire ou la quantité vendue est absente sont supprimées.
-4. Les lignes sont regroupées par type de produit.
-5. Pour chaque type, le pipeline calcule :
-   - le prix unitaire moyen, arrondi à deux décimales ;
-   - la quantité totale vendue.
-6. Les résultats sont enregistrés dans MongoDB.
-7. Avant l'insertion, les anciens résultats de la collection sont supprimés afin d'éviter les doublons lors d'une nouvelle exécution.
+```
+┌────────────────────┐     ┌──────────────────────────────┐     ┌─────────────────────────────┐
+│ dataset/dataset.csv│ ──▶ │ Conteneur sales_spark_app     │ ──▶ │ Conteneur sales_mongodb     │
+│  (source CSV)      │     │ PySpark : lecture, nettoyage, │     │ MongoDB 6.0                 │
+│                    │     │ agrégation par Item Type      │     │ sales_db.processed_sales    │
+└────────────────────┘     └──────────────────────────────┘     └─────────────────────────────┘
+                                         │
+                                         ▼
+                                  logs/ (volume partagé)
+```
 
-## Résultats agrégés
+**Déroulement :**
 
-| Type de produit | Prix unitaire moyen | Quantité totale vendue |
+1. `docker compose up` démarre MongoDB, puis le conteneur Spark.
+2. Le conteneur Spark attend 10 secondes que MongoDB soit prêt, puis lance `executer.sh`.
+3. `executer.sh` exécute `app/main.py` (PySpark) et enregistre les logs.
+4. `app/main.py` lit le CSV, nettoie les données, calcule les agrégats et les insère dans MongoDB avec `pymongo`.
+5. `executer.sh` vérifie ensuite que les documents sont bien présents dans MongoDB.
+
+---
+
+## 4. Structure du projet
+
+```
+sales_pipeline/
+├── app/
+│   └── main.py              # Script PySpark (extraction, nettoyage, agrégation, stockage)
+├── dataset/
+│   └── dataset.csv          # Données sources
+├── logs/                    # Logs générés à l'exécution
+│   ├── spark_output.log
+│   ├── spark_summary.log
+│   └── mongo_check.txt
+├── Dockerfile               # Image Python 3.9 + Java + PySpark
+├── docker-compose.yml       # Services mongodb et spark_app
+├── executer.sh              # Lance le job, écrit les logs, vérifie MongoDB
+├── requirements.txt         # pyspark==3.5.0, pymongo==4.6.1
+└── README.md
+```
+
+---
+
+## 5. Configuration Docker
+
+La configuration Docker est **personnalisée** (Dockerfile et docker-compose.yml écrits pour ce projet).
+
+### Dockerfile
+
+- Image de base : `python:3.9-slim`
+- Installation de **Java** (`default-jre`) et de `procps`, nécessaires à PySpark
+- Installation des dépendances Python depuis `requirements.txt` : **PySpark 3.5.0** et **PyMongo 4.6.1**
+- Répertoire de travail : `/workspace`
+
+### docker-compose.yml
+
+| Service | Image | Conteneur | Rôle |
+|---|---|---|---|
+| `mongodb` | `mongo:6.0` | `sales_mongodb` | Base de stockage |
+| `spark_app` | construite depuis le `Dockerfile` | `sales_spark_app` | Exécute le pipeline PySpark |
+
+- **Port** : MongoDB est accessible depuis la machine hôte sur `localhost:27018` (le port interne reste `27017`).
+- **Volume de données** : `sales_mongodb_data` conserve les données MongoDB même si les conteneurs sont supprimés.
+- **Dossier partagé (volume)** : `.:/workspace` monte tout le dossier du projet dans le conteneur `spark_app`. Il permet de :
+  - modifier le code (`app/main.py`) ou le dataset depuis ma machine sans reconstruire l'image ;
+  - lire directement dans `logs/` les fichiers produits par le conteneur.
+- **Adresse de MongoDB entre conteneurs** : `mongodb://mongodb:27017/` (on utilise le nom du service, pas `localhost`).
+
+---
+
+## 6. Lancer le projet pas à pas
+
+**Prérequis** : Docker Desktop installé et démarré.
+
+**1. Récupérer le projet**
+
+```bash
+git clone https://github.com/ziouanes/sales_pipeline.git
+cd sales_pipeline
+```
+
+**2. Construire et démarrer les conteneurs**
+
+```bash
+docker compose up -d --build
+```
+
+**3. Suivre l'exécution** (attendre le message `All done!`)
+
+```bash
+docker compose logs -f spark_app
+```
+
+Le pipeline commence par 10 secondes d'attente de MongoDB, puis lance le traitement Spark (quelques dizaines de secondes). Le conteneur reste ensuite actif pour permettre la consultation des logs. Quitter le suivi avec `Ctrl + C`.
+
+**4. Consulter les résultats**
+
+```bash
+cat logs/spark_summary.log
+cat logs/mongo_check.txt
+```
+
+**5. Vérifier les données dans MongoDB** (voir la section 9)
+
+**6. Arrêter le projet**
+
+```bash
+docker compose down        # arrête les conteneurs, conserve les données MongoDB
+docker compose down -v     # arrête et supprime aussi les données MongoDB
+```
+
+**Relancer le traitement sans tout reconstruire :**
+
+```bash
+docker compose restart spark_app
+```
+
+(Le script `executer.sh` se termine par `tail -f /dev/null` pour garder le conteneur actif : il faut donc le relancer par un redémarrage du service, et non avec `docker compose exec`.)
+
+---
+
+## 7. Traitements effectués (nettoyage et agrégation)
+
+Le script `app/main.py` réalise les opérations suivantes :
+
+| # | Étape | Détail |
+|---|---|---|
+| 1 | **Extraction** | Lecture de `dataset/dataset.csv` avec PySpark (`header=True`, `inferSchema=True` : les types sont déduits automatiquement) |
+| 2 | **Filtrage des colonnes** | Conservation de `Item Type`, `Unit Price`, `Units Sold` |
+| 3 | **Suppression des valeurs nulles** | `dropna` sur `Unit Price` et `Units Sold` |
+| 4 | **Contrôle** | Affichage du nombre de lignes restantes (**10 000** lors de la dernière exécution) |
+| 5 | **Agrégation** | Regroupement par `Item Type` : prix unitaire moyen (arrondi à 2 décimales) et quantité totale vendue |
+| 6 | **Stockage** | Suppression des anciens documents de la collection, puis insertion des nouveaux résultats dans MongoDB |
+
+Remarques :
+
+- L'étape 6 commence par `delete_many({})` : relancer le pipeline ne crée donc pas de doublons dans MongoDB.
+- Le prix unitaire moyen est une **moyenne simple** des prix, non pondérée par les quantités.
+
+---
+
+## 8. Résultats
+
+Dernière exécution : **10 000 lignes** analysées, **12 types de produits**, **12 documents** enregistrés dans MongoDB.
+
+| Type de produit | Prix unitaire moyen (`Avg_Price`) | Quantité totale vendue (`Total_Quantity`) |
 |---|---:|---:|
 | Baby Food | 255,28 | 4 197 006 |
 | Cereal | 205,70 | 4 203 394 |
@@ -89,82 +224,96 @@ Le script principal est `app/main.py`.
 | Snacks | 152,58 | 4 122 781 |
 | Clothes | 109,28 | 4 352 350 |
 
-### Lecture simple des résultats
+**Lecture :**
 
-- `Household` possède le prix unitaire moyen le plus élevé : **668,27**.
-- `Fruits` possède le prix unitaire moyen le plus faible : **9,33**.
-- `Personal Care` possède la quantité totale vendue la plus élevée : **4 402 827 unités**.
-- `Beverages` possède la quantité totale vendue la plus faible parmi les catégories affichées : **3 910 436 unités**.
+- Prix unitaire moyen le plus élevé : **Household** (668,27).
+- Prix unitaire moyen le plus faible : **Fruits** (9,33).
+- Quantité vendue la plus élevée : **Personal Care** (4 402 827 unités).
+- Quantité vendue la plus faible : **Beverages** (3 910 436 unités).
 
-Ces indicateurs sont descriptifs. Ils ne permettent pas, à eux seuls, de conclure sur une cause, une qualité, un risque ou un effet médical.
+---
 
-## Stockage dans MongoDB
+## 9. Stockage dans MongoDB
 
-Les résultats sont enregistrés avec les paramètres suivants :
+| Paramètre | Valeur |
+|---|---|
+| Base de données | `sales_db` |
+| Collection | `processed_sales` |
+| Adresse depuis un conteneur | `mongodb://mongodb:27017/` |
+| Adresse depuis la machine hôte | `mongodb://localhost:27018/` |
+| Bibliothèque | `pymongo` |
 
-- **Base de données :** `sales_db`
-- **Collection :** `processed_sales`
-- **Adresse utilisée entre les conteneurs :** `mongodb://mongodb:27017/`
-- **Adresse accessible depuis l'ordinateur hôte :** `mongodb://localhost:27018/`
+**Format d'un document :**
 
-La vérification automatique a confirmé :
-
-```text
-MongoDB check: Found 12 documents saved successfully.
+```json
+{
+  "_id": "ObjectId(...)",
+  "Item Type": "Fruits",
+  "Avg_Price": 9.33,
+  "Total_Quantity": 4055921
+}
 ```
 
-## Logs produits
+**Vérifier les données :**
 
-Le script `executer.sh` crée et met à jour trois fichiers :
+```bash
+docker compose exec mongodb mongosh
+```
 
-- `logs/spark_output.log` : sortie complète du traitement PySpark ;
-- `logs/spark_summary.log` : résumé court de la réussite et du nombre de lignes conservées ;
-- `logs/mongo_check.txt` : vérification du nombre de documents présents dans MongoDB.
+```javascript
+use sales_db
+db.processed_sales.countDocuments()      // 12
+db.processed_sales.find().pretty()
+db.processed_sales.find().sort({ Avg_Price: -1 }).limit(3)
+```
 
-Résumé enregistré :
+Il est aussi possible de se connecter depuis un client externe (MongoDB Compass, par exemple) avec `mongodb://localhost:27018/`.
 
-```text
+---
+
+## 10. Logs produits
+
+Le script `executer.sh` écrit trois fichiers dans le dossier `logs/` :
+
+| Fichier | Contenu |
+|---|---|
+| `spark_output.log` | Sortie complète du job PySpark |
+| `spark_summary.log` | Résumé : succès de l'insertion et nombre de lignes après nettoyage |
+| `mongo_check.txt` | Vérification du nombre de documents présents dans MongoDB |
+
+Exemple de `spark_summary.log` :
+
+```
 === My Pipeline Summary ===
 >>> Success! Inserted 12 rows into MongoDB.
 >>> Rows left after cleaning: 10000
 ```
 
-Le journal Spark contient également deux avertissements techniques liés à l'environnement Java/Spark (`NativeCodeLoader` et `GarbageCollectionMetrics`). Ils n'ont pas empêché le traitement : le job s'est terminé et les données ont été enregistrées correctement.
+Exemple de `mongo_check.txt` :
 
-## Lancer le projet
-
-Prérequis : Docker Desktop doit être installé et démarré.
-
-Depuis le dossier du projet :
-
-```bash
-docker compose up -d --build
+```
+MongoDB check: Found 12 documents saved successfully.
 ```
 
-Pour vérifier les conteneurs :
+Le journal Spark contient deux avertissements techniques (`NativeCodeLoader` et `GarbageCollectionMetrics`). Ils sont normaux dans cet environnement Java/Spark et n'empêchent pas le traitement.
 
-```bash
-docker compose ps -a
-```
+---
 
-Pour consulter le résultat du traitement :
+## 11. Dépannage
 
-```bash
-docker compose logs --tail=200 spark_app
-```
+| Problème | Solution |
+|---|---|
+| `Error saving to mongo` ou `Failed to connect to mongo` dans les logs | MongoDB n'était pas encore prêt. Relancer : `docker compose restart spark_app` |
+| Le port `27018` est déjà utilisé | Changer le port de gauche dans `docker-compose.yml` (par exemple `"27019:27017"`) |
+| Les logs sont vides | Attendre quelques instants, puis vérifier avec `docker compose logs spark_app` |
+| Repartir de zéro | `docker compose down -v` puis `docker compose up -d --build` |
 
-Pour arrêter les conteneurs :
+---
 
-```bash
-docker compose down
-```
+## 12. Limites et pistes d'amélioration
 
-## Architecture technique
-
-- **Python 3.9** : exécution du programme ;
-- **PySpark 3.5.0** : lecture, nettoyage et agrégation ;
-- **MongoDB 6.0** : stockage des résultats ;
-- **PyMongo 4.6.1** : connexion à MongoDB ;
-- **Docker Compose** : orchestration des services.
-
-Le service `mongodb` reste actif sur le port `27018`. Le service `spark_app` lance le traitement après un court délai de démarrage de MongoDB, puis conserve le conteneur actif pour permettre la consultation des logs.
+- **Nettoyage** : seules les valeurs nulles sont traitées. On pourrait ajouter la suppression des doublons (`Order ID`), le filtrage des valeurs invalides (`Units Sold <= 0`, `Unit Price <= 0`) et un rapport avant/après nettoyage.
+- **Agrégations** : exploiter d'autres colonnes (`Total Revenue`, `Total Profit`, `Region`, `Sales Channel`) pour produire d'autres indicateurs, par exemple dans une seconde collection MongoDB.
+- **Données en temps réel** : remplacer le CSV par une API ou un flux, avec un producer et un consumer **Kafka**.
+- **Stockage** : utiliser HDFS ou HBase pour de plus gros volumes.
+- **Robustesse** : remplacer `sleep 10` par un contrôle de disponibilité de MongoDB (`healthcheck` dans `docker-compose.yml`).
