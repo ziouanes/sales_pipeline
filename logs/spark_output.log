@@ -1,0 +1,30 @@
+Setting default log level to "WARN".
+To adjust logging level use sc.setLogLevel(newLevel). For SparkR, use setLogLevel(newLevel).
+26/10/05 20:47:27 WARN NativeCodeLoader: Unable to load native-hadoop library for your platform... using builtin-java classes where applicable
+26/10/05 20:47:41 WARN GarbageCollectionMetrics: To enable non-built-in garbage collector(s) List(G1 Concurrent GC), users should configure it(them) to spark.eventLog.gcMetrics.youngGenerationGarbageCollectors or spark.eventLog.gcMetrics.oldGenerationGarbageCollectors
+[Stage 0:>                                                          (0 + 0) / 1][Stage 0:>                                                          (0 + 1) / 1][Stage 0:===========================================================(1 + 0) / 1]                                                                                [Stage 1:>                                                          (0 + 1) / 1]                                                                                [Stage 2:>                                                          (0 + 1) / 1]                                                                                [Stage 5:>                                                          (0 + 1) / 1]                                                                                >>> Starting the PySpark Job for my sales pipeline...
+>>> Loading the Sales CSV file...
+>>> Filtering columns (keeping Item Type, Unit Price, Units Sold)...
+>>> Dropping rows with null values in Unit Price or Units Sold...
+>>> Rows left after cleaning: 10000
+>>> Grouping data and calculating aggregates...
+>>> Here is a sample of the aggregated data:
++---------------+---------+--------------+
+|      Item Type|Avg_Price|Total_Quantity|
++---------------+---------+--------------+
+|      Baby Food|   255.28|       4197006|
+|         Cereal|    205.7|       4203394|
+|           Meat|   421.89|       3985390|
+|      Household|   668.27|       4336803|
+|     Vegetables|   154.06|       4238098|
+|      Beverages|    47.45|       3910436|
+|Office Supplies|   651.21|       4120263|
+|      Cosmetics|    437.2|       4103290|
+|  Personal Care|    81.73|       4402827|
+|         Fruits|     9.33|       4055921|
+|         Snacks|   152.58|       4122781|
+|        Clothes|   109.28|       4352350|
++---------------+---------+--------------+
+
+>>> Saving to MongoDB...
+>>> Success! Inserted 12 rows into MongoDB.

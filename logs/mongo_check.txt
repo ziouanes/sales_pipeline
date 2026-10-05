@@ -1,0 +1,1 @@
+MongoDB check: Found 12 documents saved successfully.

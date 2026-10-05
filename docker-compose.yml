@@ -1,0 +1,23 @@
+version: '3.8'
+
+services:
+  mongodb:
+    image: mongo:6.0
+    container_name: sales_mongodb
+    ports:
+      - "27018:27017"
+    volumes:
+      - sales_mongodb_data:/data/db
+
+  spark_app:
+    build: .
+    container_name: sales_spark_app
+    depends_on:
+      - mongodb
+    volumes:
+      - .:/workspace
+    # Wait for MongoDB to be ready, then run the executer
+    command: ["sh", "-c", "sleep 10 && chmod +x executer.sh && ./executer.sh"]
+
+volumes:
+  sales_mongodb_data:
